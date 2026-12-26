@@ -62,34 +62,46 @@ else
   exit 1
 fi
 
-# Attempt to download checksums file and validate
+# Download and validate the checksum for the selected archive
 TMP_CHECKSUMS="$TMP_DIR/SHA256SUMS.txt"
-CHECKSUMS_AVAILABLE=false
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$CHECKSUMS_URL" -o "$TMP_CHECKSUMS" 2>/dev/null && CHECKSUMS_AVAILABLE=true
+  if ! curl -fsSL "$CHECKSUMS_URL" -o "$TMP_CHECKSUMS" 2>/dev/null; then
+    echo "Error: Could not download checksum file." >&2
+    exit 1
+  fi
 elif command -v wget >/dev/null 2>&1; then
-  wget -qO "$TMP_CHECKSUMS" "$CHECKSUMS_URL" 2>/dev/null && CHECKSUMS_AVAILABLE=true
+  if ! wget -qO "$TMP_CHECKSUMS" "$CHECKSUMS_URL" 2>/dev/null; then
+    echo "Error: Could not download checksum file." >&2
+    exit 1
+  fi
+else
+  echo "Error: Neither curl nor wget found. Please install one of them." >&2
+  exit 1
 fi
 
-if [ "$CHECKSUMS_AVAILABLE" = true ]; then
-  if command -v sha256sum >/dev/null 2>&1; then
-    if (cd "$TMP_DIR" && sha256sum -c --ignore-missing SHA256SUMS.txt >/dev/null 2>&1); then
-      echo "✓ Checksum validated"
-    else
-      echo "Error: Checksum validation failed." >&2
-      exit 1
-    fi
-  elif command -v shasum >/dev/null 2>&1; then
-    if (cd "$TMP_DIR" && shasum -a 256 -c --ignore-missing SHA256SUMS.txt >/dev/null 2>&1); then
-      echo "✓ Checksum validated"
-    else
-      echo "Error: Checksum validation failed." >&2
-      exit 1
-    fi
-  else
-    echo "Warning: No sha256sum or shasum found, skipping checksum validation."
-  fi
+ARCHIVE_NAME="$(basename "$TMP_TARBALL")"
+if ! awk -v archive="$ARCHIVE_NAME" \
+  '$2 == archive || $2 == "*" archive { print; found = 1 }
+   END { if (!found) exit 1 }' "$TMP_CHECKSUMS" > "$TMP_DIR/SHA256SUMS.selected"; then
+  echo "Error: No checksum found for $ARCHIVE_NAME." >&2
+  exit 1
 fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+  if ! (cd "$TMP_DIR" && sha256sum -c SHA256SUMS.selected >/dev/null 2>&1); then
+    echo "Error: Checksum validation failed." >&2
+    exit 1
+  fi
+elif command -v shasum >/dev/null 2>&1; then
+  if ! (cd "$TMP_DIR" && shasum -a 256 -c SHA256SUMS.selected >/dev/null 2>&1); then
+    echo "Error: Checksum validation failed." >&2
+    exit 1
+  fi
+else
+  echo "Error: Neither sha256sum nor shasum found; cannot validate download." >&2
+  exit 1
+fi
+echo "✓ Checksum validated"
 
 # Check that the file is a valid tarball
 if ! tar -tzf "$TMP_TARBALL" >/dev/null 2>&1; then
