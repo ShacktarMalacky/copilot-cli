@@ -98,6 +98,25 @@ The install script verifies the downloaded archive against the release's
 `SHA256SUMS.txt` file and stops the installation if the checksum is unavailable
 or does not match.
 
+To update the script-based installation, rerun the installer command. To
+select a specific release, set `VERSION` to the release tag or use `VERSION=latest`
+for the latest release.
+
+To remove a script-based installation:
+
+```bash
+if [ -n "${PREFIX:-}" ]; then
+  rm -f "$PREFIX/bin/copilot"
+elif [ "$(id -u)" -eq 0 ]; then
+  rm -f /usr/local/bin/copilot
+else
+  rm -f "$HOME/.local/bin/copilot"
+fi
+```
+
+If `PREFIX` was not set during installation, use `$HOME/.local/bin/copilot` for
+a non-root installation or `/usr/local/bin/copilot` for a root installation.
+
 ### Launching the CLI
 
 ```bash

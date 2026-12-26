@@ -35,7 +35,7 @@ case "$(uname -m)" in
 esac
 
 # Determine download URL based on VERSION
-if [ -n "$VERSION" ]; then
+if [ -n "${VERSION:-}" ] && [ "$VERSION" != "latest" ]; then
   # Prefix version with 'v' if not already present
   case "$VERSION" in
     v*) ;;
@@ -53,36 +53,58 @@ echo "Downloading from: $DOWNLOAD_URL"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 TMP_TARBALL="$TMP_DIR/copilot-${PLATFORM}-${ARCH}.tar.gz"
-if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$DOWNLOAD_URL" -o "$TMP_TARBALL"
-elif command -v wget >/dev/null 2>&1; then
-  wget -qO "$TMP_TARBALL" "$DOWNLOAD_URL"
-else
-  echo "Error: Neither curl nor wget found. Please install one of them."
+download_file() {
+  local url="$1"
+  local output="$2"
+  local downloaded=false
+
+  if command -v curl >/dev/null 2>&1; then
+    if curl -fsSL "$url" -o "$output"; then
+      downloaded=true
+    fi
+  fi
+  if [ "$downloaded" = false ] && command -v wget >/dev/null 2>&1; then
+    if wget -qO "$output" "$url"; then
+      downloaded=true
+    fi
+  fi
+  [ "$downloaded" = true ]
+}
+
+if ! download_file "$DOWNLOAD_URL" "$TMP_TARBALL"; then
+  if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
+    echo "Error: Could not download $DOWNLOAD_URL." >&2
+  else
+    echo "Error: Neither curl nor wget found. Please install one of them." >&2
+  fi
   exit 1
 fi
 
 # Download and validate the checksum for the selected archive
 TMP_CHECKSUMS="$TMP_DIR/SHA256SUMS.txt"
-if command -v curl >/dev/null 2>&1; then
-  if ! curl -fsSL "$CHECKSUMS_URL" -o "$TMP_CHECKSUMS" 2>/dev/null; then
+if ! download_file "$CHECKSUMS_URL" "$TMP_CHECKSUMS"; then
+  if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
     echo "Error: Could not download checksum file." >&2
-    exit 1
+  else
+    echo "Error: Neither curl nor wget found. Please install one of them." >&2
   fi
-elif command -v wget >/dev/null 2>&1; then
-  if ! wget -qO "$TMP_CHECKSUMS" "$CHECKSUMS_URL" 2>/dev/null; then
-    echo "Error: Could not download checksum file." >&2
-    exit 1
-  fi
-else
-  echo "Error: Neither curl nor wget found. Please install one of them." >&2
   exit 1
 fi
 
 ARCHIVE_NAME="$(basename "$TMP_TARBALL")"
-if ! awk -v archive="$ARCHIVE_NAME" \
-  '$2 == archive || $2 == "*" archive { print; found = 1 }
-   END { if (!found) exit 1 }' "$TMP_CHECKSUMS" > "$TMP_DIR/SHA256SUMS.selected"; then
+if ! awk -v archive="$ARCHIVE_NAME" '
+  NF >= 2 {
+    checksum = $1
+    name = $2
+    sub(/^\*/, "", name)
+    if (length(checksum) == 64 && checksum ~ /^[0-9A-Fa-f]+$/ && name == archive) {
+      print checksum "  " archive
+      found = 1
+      exit
+    }
+  }
+  END { if (!found) exit 1 }
+' "$TMP_CHECKSUMS" > "$TMP_DIR/SHA256SUMS.selected"; then
   echo "Error: No checksum found for $ARCHIVE_NAME." >&2
   exit 1
 fi
@@ -109,6 +131,37 @@ if ! tar -tzf "$TMP_TARBALL" >/dev/null 2>&1; then
   exit 1
 fi
 
+# Reject absolute paths and traversal components before extracting
+while IFS= read -r archive_entry; do
+  case "$archive_entry" in
+    /*|../*|*/../*|*/..|*\\*)
+      echo "Error: Downloaded archive contains an unsafe path: $archive_entry" >&2
+      exit 1
+      ;;
+  esac
+done < <(tar -tzf "$TMP_TARBALL")
+
+while IFS= read -r archive_entry; do
+  archive_mode="${archive_entry%% *}"
+  case "$archive_mode" in
+    l*|h*|s*|p*|b*|c*)
+      echo "Error: Downloaded archive contains an unsupported link or special file." >&2
+      exit 1
+      ;;
+  esac
+done < <(tar -tvzf "$TMP_TARBALL")
+
+STAGING_DIR="$TMP_DIR/staging"
+mkdir -p "$STAGING_DIR"
+if ! tar -xzf "$TMP_TARBALL" -C "$STAGING_DIR"; then
+  echo "Error: Could not extract the downloaded archive." >&2
+  exit 1
+fi
+if [ ! -f "$STAGING_DIR/copilot" ] || [ -L "$STAGING_DIR/copilot" ]; then
+  echo "Error: Downloaded archive does not contain the copilot binary." >&2
+  exit 1
+fi
+
 # Check if running as root, fallback to non-root
 if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
   PREFIX="${PREFIX:-/usr/local}"
@@ -126,8 +179,19 @@ fi
 if [ -f "$INSTALL_DIR/copilot" ]; then
   echo "Notice: Replacing copilot binary found at $INSTALL_DIR/copilot."
 fi
-tar -xz -C "$INSTALL_DIR" -f "$TMP_TARBALL"
-chmod +x "$INSTALL_DIR/copilot"
+chmod +x "$STAGING_DIR/copilot"
+TEMP_BINARY="$INSTALL_DIR/.copilot.tmp.$$"
+if ! cp "$STAGING_DIR/copilot" "$TEMP_BINARY"; then
+  echo "Error: Could not stage the copilot binary in $INSTALL_DIR." >&2
+  rm -f "$TEMP_BINARY"
+  exit 1
+fi
+chmod +x "$TEMP_BINARY"
+if ! mv -f "$TEMP_BINARY" "$INSTALL_DIR/copilot"; then
+  echo "Error: Could not install the copilot binary to $INSTALL_DIR/copilot." >&2
+  rm -f "$TEMP_BINARY"
+  exit 1
+fi
 echo "✓ GitHub Copilot CLI installed to $INSTALL_DIR/copilot"
 
 # Check if install directory is in PATH
