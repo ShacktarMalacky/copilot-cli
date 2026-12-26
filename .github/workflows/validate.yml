@@ -5,12 +5,13 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  validate:
+  shell-lint:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -25,12 +26,24 @@ jobs:
           sudo apt-get install --yes shellcheck
           shellcheck install.sh tests/install_test.sh
 
+  installer-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Test install script
+        run: bash tests/install_test.sh
+
+  workflow-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Lint GitHub Actions workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/*.yml
 
       - name: Check workflow YAML
         run: |
           ruby -e 'require "yaml"; Dir[".github/workflows/*.yml"].sort.each { |file| YAML.load_file(file) }; puts "All workflow YAML parses"'
-
-      - name: Test install script
-        run: bash tests/install_test.sh
