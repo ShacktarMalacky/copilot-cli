@@ -20,7 +20,7 @@ mkdir -p "$MOCK_BIN"
 cat > "$MOCK_BIN/uname" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = "-s" ]; then
-  echo "Linux"
+  echo "${TEST_UNAME_SYSTEM:-Linux}"
 elif [ "${1:-}" = "-m" ]; then
   echo "${TEST_UNAME_MACHINE:-x86_64}"
 fi
@@ -48,28 +48,80 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [[ "$url" == */SHA256SUMS.txt ]]; then
-  printf '%s  copilot-linux-x64.tar.gz\n' "$TEST_CHECKSUM" > "$output"
+  printf '%s  %s\n' "${TEST_CHECKSUM_OVERRIDE:-$TEST_CHECKSUM}" "$TEST_TARBALL_NAME" > "$output"
+elif [ "${TEST_FAIL_DOWNLOAD:-false}" = true ]; then
+  echo "Simulated download failure" >&2
+  exit 22
 else
   cp "$TEST_ARCHIVE" "$output"
 fi
 EOF
 chmod +x "$MOCK_BIN/curl"
 
-PREFIX="$TMP_DIR/prefix"
-TEST_UNAME_MACHINE=x86_64 \
-TEST_CHECKSUM="$CHECKSUM" \
-TEST_ARCHIVE="$ARCHIVE" \
-PATH="$MOCK_BIN:/usr/bin:/bin" \
-PREFIX="$PREFIX" \
-VERSION="1.2.3" \
-bash "$ROOT_DIR/install.sh" >/dev/null
+run_installer() {
+  local output_file="$1"
+  local system="$2"
+  local machine="$3"
+  shift 3
 
-test -x "$PREFIX/bin/copilot"
-test "$("$PREFIX/bin/copilot")" = "Copilot test binary"
+  local platform
+  local architecture
+  case "$system" in
+    Darwin) platform="darwin" ;;
+    Linux) platform="linux" ;;
+    *) echo "Unexpected test platform: $system" >&2; exit 1 ;;
+  esac
+  case "$machine" in
+    x86_64) architecture="x64" ;;
+    arm64) architecture="arm64" ;;
+    *) architecture="unsupported" ;;
+  esac
 
-if TEST_UNAME_MACHINE=riscv64 PATH="$MOCK_BIN:/usr/bin:/bin" bash "$ROOT_DIR/install.sh" >/dev/null 2>&1; then
-  echo "Expected unsupported architecture to fail" >&2
-  exit 1
-fi
+  env \
+    PATH="$MOCK_BIN:/usr/bin:/bin" \
+    PREFIX="$TMP_DIR/prefix-$output_file" \
+    VERSION="1.2.3" \
+    TEST_UNAME_SYSTEM="$system" \
+    TEST_UNAME_MACHINE="$machine" \
+    TEST_TARBALL_NAME="copilot-$platform-$architecture.tar.gz" \
+    TEST_CHECKSUM="$CHECKSUM" \
+    TEST_ARCHIVE="$ARCHIVE" \
+    "$@" \
+    bash "$ROOT_DIR/install.sh" >"$TMP_DIR/$output_file.log" 2>&1
+}
+
+assert_install_succeeds() {
+  local name="$1"
+  local system="$2"
+  local machine="$3"
+
+  run_installer "$name" "$system" "$machine"
+  test -x "$TMP_DIR/prefix-$name/bin/copilot"
+  test "$("$TMP_DIR/prefix-$name/bin/copilot")" = "Copilot test binary"
+}
+
+assert_install_fails() {
+  local name="$1"
+  local system="$2"
+  local machine="$3"
+  local expected_error="$4"
+  shift 4
+
+  if run_installer "$name" "$system" "$machine" "$@"; then
+    echo "Expected $name installation to fail" >&2
+    exit 1
+  fi
+  grep -F "$expected_error" "$TMP_DIR/$name.log" >/dev/null
+}
+
+assert_install_succeeds linux-x64 Linux x86_64
+assert_install_succeeds linux-arm64 Linux arm64
+assert_install_succeeds darwin-x64 Darwin x86_64
+assert_install_succeeds darwin-arm64 Darwin arm64
+assert_install_fails unsupported-architecture Linux riscv64 "Unsupported architecture"
+assert_install_fails checksum-mismatch Linux x86_64 "Checksum validation failed" \
+  TEST_CHECKSUM_OVERRIDE=0000000000000000000000000000000000000000000000000000000000000000
+assert_install_fails download-failure Linux x86_64 "Simulated download failure" \
+  TEST_FAIL_DOWNLOAD=true
 
 echo "Install script tests passed"
