@@ -94,6 +94,9 @@ For example, to install version `v0.0.369` to a custom directory:
 curl -fsSL https://gh.io/copilot-install | VERSION="v0.0.369" PREFIX="$HOME/custom" bash
 ```
 
+The install script verifies the downloaded archive against the release's
+`SHA256SUMS.txt` file and stops if the checksum is unavailable or does not match.
+
 ### Launching the CLI
 
 ```bash
