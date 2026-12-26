@@ -19,6 +19,15 @@ jobs:
       - name: Check shell syntax
         run: bash -n install.sh tests/install_test.sh
 
+      - name: Lint shell scripts
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes shellcheck
+          shellcheck install.sh tests/install_test.sh
+
+      - name: Lint GitHub Actions workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/*.yml
+
       - name: Check workflow YAML
         run: |
           ruby -e 'require "yaml"; Dir[".github/workflows/*.yml"].sort.each { |file| YAML.load_file(file) }; puts "All workflow YAML parses"'
