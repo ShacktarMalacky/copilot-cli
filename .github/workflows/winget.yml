@@ -21,16 +21,16 @@ jobs:
         shell: pwsh
         run: |
           # 1. Obtener info de la release
-          \(assets = '\){{ toJSON(github.event.release.assets) }}' | ConvertFrom-Json
-          \(packageVersion = "\){{ github.event.release.tag_name }}".TrimStart('v')
+          $assets = '${{ toJSON(github.event.release.assets) }}' | ConvertFrom-Json
+          $packageVersion = "${{ github.event.release.tag_name }}".TrimStart('v')
           
           # 2. Determinar el Package ID (Prerelease vs Stable)
-          \(packageId = if ('\){{ github.event.release.prerelease }}' -eq 'true') { 'GitHub.Copilot.Prerelease' } else { 'GitHub.Copilot' }
-          Write-Host "Procesando \(packageId versión \)packageVersion"
+          $packageId = if ('${{ github.event.release.prerelease }}' -eq 'true') { 'GitHub.Copilot.Prerelease' } else { 'GitHub.Copilot' }
+          Write-Host "Procesando $packageId versión $packageVersion"
 
           # 3. Extraer URLs de los assets
-          \(installerUrlx64 = \)assets | Where-Object -Property name -like '*win32-x64.zip' | Select-Object -ExpandProperty browser_download_url -First 1
-          \(installerUrlarm64 = \)assets | Where-Object -Property name -like '*win32-arm64.zip' | Select-Object -ExpandProperty browser_download_url -First 1
+          $installerUrlx64 = $assets | Where-Object -Property name -like '*win32-x64.zip' | Select-Object -ExpandProperty browser_download_url -First 1
+          $installerUrlarm64 = $assets | Where-Object -Property name -like '*win32-arm64.zip' | Select-Object -ExpandProperty browser_download_url -First 1
 
           # 4. Validación: Verificar que al menos el asset x64 exista
           if (-not $installerUrlx64) {
@@ -43,8 +43,8 @@ jobs:
           Invoke-WebRequest -Uri https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
 
           # 6. Preparar argumentos (Maneja si falta arm64)
-          \(urlArgs = if (\)installerUrlarm64) {
-              @("--urls", "\(installerUrlx64|x64", "\)installerUrlarm64|arm64")
+          $urlArgs = if ($installerUrlarm64) {
+              @("--urls", "$installerUrlx64|x64", "$installerUrlarm64|arm64")
           } else {
               @("--urls", "$installerUrlx64|x64")
           }
