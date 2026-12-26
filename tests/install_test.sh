@@ -56,7 +56,12 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [[ "$url" == */SHA256SUMS.txt ]]; then
-  printf '%s  %s\n' "${TEST_CHECKSUM_OVERRIDE:-$TEST_CHECKSUM}" "$TEST_TARBALL_NAME" > "$output"
+  if [ "${TEST_FAIL_CHECKSUM_DOWNLOAD:-false}" = true ]; then
+    echo "Simulated checksum download failure" >&2
+    exit 22
+  fi
+  printf '%s  %s\n' "${TEST_CHECKSUM_OVERRIDE:-$TEST_CHECKSUM}" \
+    "${TEST_CHECKSUM_FILE_NAME:-$TEST_TARBALL_NAME}" > "$output"
 elif [ "${TEST_FAIL_DOWNLOAD:-false}" = true ]; then
   echo "Simulated download failure" >&2
   exit 22
@@ -143,6 +148,10 @@ assert_install_succeeds darwin-arm64 Darwin arm64
 assert_install_fails unsupported-architecture Linux riscv64 "Unsupported architecture"
 assert_install_fails checksum-mismatch Linux x86_64 "Checksum validation failed" \
   TEST_CHECKSUM_OVERRIDE=0000000000000000000000000000000000000000000000000000000000000000
+assert_install_fails checksum-file-missing Linux x86_64 "No checksum found for" \
+  TEST_CHECKSUM_FILE_NAME=unrelated-file.tar.gz
+assert_install_fails checksum-download-failure Linux x86_64 "Could not download checksum file" \
+  TEST_FAIL_CHECKSUM_DOWNLOAD=true
 assert_install_fails download-failure Linux x86_64 "Simulated download failure" \
   TEST_FAIL_DOWNLOAD=true
 
