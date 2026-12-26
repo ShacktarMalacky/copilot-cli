@@ -27,6 +27,14 @@ fi
 EOF
 chmod +x "$MOCK_BIN/uname"
 
+cat > "$MOCK_BIN/mktemp" <<'EOF'
+#!/usr/bin/env bash
+temporary_directory="$(/usr/bin/mktemp "$@")"
+printf '%s\n' "$temporary_directory" >> "$TEST_TMP_DIRS_FILE"
+echo "$temporary_directory"
+EOF
+chmod +x "$MOCK_BIN/mktemp"
+
 cat > "$MOCK_BIN/curl" <<'EOF'
 #!/usr/bin/env bash
 set -e
@@ -86,8 +94,18 @@ run_installer() {
     TEST_TARBALL_NAME="copilot-$platform-$architecture.tar.gz" \
     TEST_CHECKSUM="$CHECKSUM" \
     TEST_ARCHIVE="$ARCHIVE" \
+    TEST_TMP_DIRS_FILE="$TMP_DIR/$output_file.tmpdirs" \
     "$@" \
     bash "$ROOT_DIR/install.sh" >"$TMP_DIR/$output_file.log" 2>&1
+}
+
+assert_temporary_directory_removed() {
+  local name="$1"
+  local temporary_directory
+
+  temporary_directory="$(cat "$TMP_DIR/$name.tmpdirs")"
+  test -n "$temporary_directory"
+  test ! -e "$temporary_directory"
 }
 
 assert_install_succeeds() {
@@ -98,6 +116,7 @@ assert_install_succeeds() {
   run_installer "$name" "$system" "$machine"
   test -x "$TMP_DIR/prefix-$name/bin/copilot"
   test "$("$TMP_DIR/prefix-$name/bin/copilot")" = "Copilot test binary"
+  assert_temporary_directory_removed "$name"
 }
 
 assert_install_fails() {
@@ -112,6 +131,9 @@ assert_install_fails() {
     exit 1
   fi
   grep -F "$expected_error" "$TMP_DIR/$name.log" >/dev/null
+  if [ -s "$TMP_DIR/$name.tmpdirs" ]; then
+    assert_temporary_directory_removed "$name"
+  fi
 }
 
 assert_install_succeeds linux-x64 Linux x86_64
